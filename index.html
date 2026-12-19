@@ -469,9 +469,9 @@
   <div class="win-card confirm-card">
     <h2>操作说明</h2>
     <div class="help">
-      <div><kbd>左键</kbd> 循环：<b>未翻开 → ≈海水 → 未翻开</b>（●潜艇 → ≈海水，用于纠正）</div>
-      <div><kbd>右键</kbd> 循环：<b>任意状态 → ●潜艇 → 未翻开</b></div>
-      <div>对照真实游戏：翻出海水点左键，翻出潜艇点右键</div>
+      <div><kbd>左键</kbd> 循环：<b>未翻开 → ≈海水 → ●潜艇 → 未翻开</b>（三态循环，适配移动端）</div>
+      <div><kbd>右键</kbd>（桌面端）：<b>任意状态 → ●潜艇</b>；已在 ● 上右键 = 撤销回未翻开</div>
+      <div>对照真实游戏：翻出海水点一下，翻出潜艇连点两下；点错状态就多点几下循环回来</div>
       <div>棋盘没有任何隐藏信息，全部由你录入；金框格子 = 概率最高的下一翻</div>
       <div>「⚓ 确认完整潜艇」：找出 ● 连通组，推演能确定的自动确认（只给轻提示、不打断操作，周边 1 格自动排除为 💧）；确定不了的弹窗问你；点击已确认的 ★ 格可整组撤销</div>
       <div>弹窗中选「否，还不是完整艇」= 记录该组必属更大艇的一部分，推演会据此排除它作为整艇的可能（组延伸后该记录自动失效）</div>
@@ -1269,7 +1269,7 @@ function renderFleetPanel() {
 }
 
 // —— 点击统计：衡量辅助工具价值 ——
-// 口径：某格第一次录入（左键记 💧 或右键记 ●）= 真实游戏里对它的一次点击；
+// 口径：某格第一次录入（左键点一下记 💧、点两下记 ●，右键记 ●）= 真实游戏里对它的一次点击；
 // 修正记录不重复计数，只把次数在潜艇/水域之间转移；确认自动排除的 💧 不计数。
 
 function levelStats() {
@@ -1588,11 +1588,28 @@ boardEl.addEventListener("click", e => {
   const i = +cell.dataset.i;
   const cs = cellState[i];
   const st = cs.state;
-  if (st === "sub" && cs.confirmed) unconfirmGroup(i); // 修改已确认组 → 先整组撤销
-  if (st === "sub") cs.denied = false; // 离开潜艇状态时清除「非完整艇」标记
-  if (st === "unknown") countReveal(cs, "water"); // 记录一次真实游戏点击（翻出水域）
-  // 左键循环：未翻开 → 海水 → 未翻开；潜艇 → 海水（纠正）
-  cs.state = st === "unknown" ? "water" : st === "water" ? "unknown" : "water";
+  if (st === "sub") {
+    // 第三下：潜艇 → 恢复覆面（已确认组整组撤销）
+    if (cs.confirmed) unconfirmGroup(i);
+    cs.denied = false; // 离开潜艇状态时清除「非完整艇」标记
+    cs.state = "unknown";
+    render();
+    return;
+  }
+  if (st === "unknown") {
+    // 第一下：翻开 → 海水（记录一次真实游戏点击）
+    countReveal(cs, "water");
+    cs.state = "water";
+  } else {
+    // 第二下：标记为潜艇（计数由水格修正转移到潜艇格）
+    if (adjacentToConfirmedShip(i)) {
+      showToast("❌ 不能标记为潜艇：该格与已确认的完整潜艇相邻（含斜角），两艇之间至少间隔 1 格");
+      return; // 状态保持不变
+    }
+    countReveal(cs, "sub");
+    cs.state = "sub";
+  }
+  // 左键三态循环：未翻开 → 海水 → 潜艇 → 未翻开
   render();
   maybeAutoConfirm(); // 出现新的可确认潜艇组时主动弹窗询问
 });
