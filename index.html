@@ -7,6 +7,7 @@
 <style>
   :root {
     --cell: 72px;
+    --lab: 22px; /* 行列号标签列宽 */
     --gap: 6px;
     --bg: #04080f;
     --panel: rgba(13, 28, 50, .62);
@@ -31,6 +32,8 @@
     display: flex; flex-direction: column; align-items: center;
     padding: 28px 20px 48px;
     user-select: none; -webkit-user-select: none;
+    touch-action: manipulation; /* 禁双击缩放，保证移动端三态循环连点不误触 */
+    -webkit-tap-highlight-color: transparent;
   }
   /* 声呐网格底纹（纯装饰，不拦截交互） */
   body::before {
@@ -62,10 +65,10 @@
   }
 
   /* ===== 棋盘 ===== */
-  .board-wrap { position: relative; }
+  .board-wrap { position: relative; max-width: 100%; overflow-x: auto; } /* 超窄屏安全兜底 */
   #board {
     display: grid;
-    grid-template-columns: 22px repeat(7, var(--cell));
+    grid-template-columns: var(--lab) repeat(7, var(--cell));
     gap: var(--gap);
     background: linear-gradient(165deg, rgba(17, 36, 66, .78) 0%, rgba(7, 17, 32, .88) 100%);
     border: 1px solid var(--line);
@@ -376,10 +379,22 @@
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
   @media (max-width: 760px) {
-    :root { --cell: 44px; --gap: 4px; }
-    main { gap: 16px; }
-    .panel { width: min(92vw, 420px); }
+    :root { --gap: 4px; --lab: 16px; }
+    body { padding: 14px 10px 40px; }
     body::before { display: none; }
+    header { margin-bottom: 14px; }
+    header h1 { font-size: 22px; letter-spacing: 6px; text-indent: 6px; }
+    header .sub { font-size: 12px; margin-top: 5px; }
+    header .moves { font-size: 12px; margin-top: 4px; }
+    main { gap: 14px; justify-content: center; }
+    #board { padding: 10px; border-radius: 14px; }
+    .cell { border-radius: 9px; }
+    .cell .prob { font-size: 10px; right: 3px; bottom: 2px; }
+    .panel { width: min(94vw, 460px); padding: 16px; gap: 14px; }
+    .confirm-card { max-width: 94vw; padding: 20px 16px; }
+    .confirm-card h2 { font-size: 17px; letter-spacing: 2px; }
+    #toast { max-width: 92vw; text-align: center; font-size: 13px; padding: 9px 18px; }
+    .level-tab { padding: 6px 13px 5px; font-size: 12px; }
   }
 </style>
 </head>
@@ -1000,7 +1015,7 @@ function updateLevelTabs() {
 
 function buildBoard() {
   boardEl.innerHTML = "";
-  boardEl.style.gridTemplateColumns = `22px repeat(${cols}, var(--cell))`;
+  boardEl.style.gridTemplateColumns = `var(--lab) repeat(${cols}, var(--cell))`;
   const frag = document.createDocumentFragment();
   frag.appendChild(mkLab(""));
   for (let c = 0; c < cols; c++) frag.appendChild(mkLab(String(c + 1)));
@@ -1017,7 +1032,22 @@ function buildBoard() {
     }
   }
   boardEl.appendChild(frag);
+  fitBoard();
 }
+
+/** 移动端适配：按视口宽度与当前列数计算格子边长（切关与窗口变化时调用） */
+function fitBoard() {
+  const cs = getComputedStyle(boardEl);
+  const gap = parseFloat(cs.gap) || 6;
+  const lab = parseFloat(cs.getPropertyValue("--lab")) || 22;
+  const bodyPad = parseFloat(getComputedStyle(document.body).paddingLeft) || 0;
+  const boardPad = parseFloat(cs.paddingLeft) || 14;
+  const avail = Math.min(document.documentElement.clientWidth, 1380)
+    - bodyPad * 2 - boardPad * 2 - lab - gap * (cols + 1);
+  const size = Math.max(22, Math.min(72, Math.floor(avail / cols)));
+  boardEl.style.setProperty("--cell", size + "px");
+}
+window.addEventListener("resize", fitBoard);
 function mkLab(t) {
   const d = document.createElement("div");
   d.className = "lab"; d.textContent = t;
