@@ -477,6 +477,7 @@
       <div>弹窗中选「否，还不是完整艇」= 记录该组必属更大艇的一部分，推演会据此排除它作为整艇的可能（组延伸后该记录自动失效）</div>
       <div>规则保护：与已确认潜艇相邻（含斜角）的格子禁止标记为 ●，会弹出提醒——两艇之间至少间隔 1 格</div>
       <div>录入较少时组合数巨大，自动改用抽样估算（≈ 标记）；录入越多推算越精确越快</div>
+      <div>快速连点时推演自动暂停（概率数字半透明示意），停顿约半秒才重新推演，避免闪烁</div>
       <div>点击统计：每格第一次录入记一次真实游戏点击（修正记录不重复计数）；全部潜艇找到后弹窗对比「无辅助工具的盲搜期望」与实际点击数</div>
       <div>基准线：模拟对局显示跟随推荐时「点错 ÷ 潜艇格数」平均约 0.7~0.9——≤100% 即正常发挥，≤70% 属优秀，超过则可能没跟推荐走</div>
       <div class="future-note" style="margin-top:10px">关卡集中配置在 LEVELS 表中：第 1~8 关已全部配置、可随时切换，各关录入进度独立保存。</div>
@@ -956,7 +957,7 @@ function loadLevel(i, keepSaved = true) {
   document.querySelectorAll(".level-tab").forEach(b =>
     b.classList.toggle("active", +b.dataset.idx === i));
   buildBoard();
-  render();
+  render(true); // 切关是离散动作，立即推演
   maybeAutoConfirm(); // 载入/切关时检查是否有待确认的完整潜艇组
 }
 
@@ -1027,6 +1028,8 @@ function mkLab(t) {
 // 点击/切关先即时绘制棋盘状态；概率推算放入后台分片执行，不阻塞交互；
 // 推算期间用令牌（computeSeq）作废被新输入取代的旧推算。
 let computeSeq = 0;
+let computeTimer = null; // 推演防抖：连击期间不重算，停顿后才触发
+const COMPUTE_DEBOUNCE_MS = 450;
 const computeCache = {}; // levelId -> { key, result } 推算结果缓存（棋盘签名一致即复用，零延迟）
 
 // 棋盘签名：所有格子状态 + 确认组 + 否定标记 + 相邻规则开关
@@ -1042,7 +1045,7 @@ function boardKey() {
   return s;
 }
 
-function render() {
+function render(skipDebounce = false) {
   // —— 棋盘状态：即时绘制（概率稍后由 paintProbs 填充） ——
   boardEl.querySelectorAll(".cell").forEach(el => {
     const i = +el.dataset.i;
@@ -1052,8 +1055,8 @@ function render() {
     const probEl = el.querySelector(".prob");
     el.className = "cell";
     glyph.textContent = "";
-    probEl.textContent = "";
-    probEl.style.color = "";
+    if (st !== "unknown") { probEl.textContent = ""; probEl.style.color = ""; }
+    // 覆面格的旧概率数字保留不清（防抖期间避免连击闪烁），由下方推算/缓存逻辑刷新
 
     if (st === "water") {
       el.classList.add("fact-water");
@@ -1090,16 +1093,32 @@ function render() {
     showDoneDialog();
   }
 
-  // —— 概率推算：签名一致直接复用缓存（零延迟），否则后台异步推算 ——
+  // —— 概率推算：签名一致直接复用缓存（零延迟）；否则防抖——连击期间暂停推演、
+  //     旧概率半透明示意，停顿 COMPUTE_DEBOUNCE_MS 后才重算一次 ——
   const key = boardKey();
   const cached = computeCache[level.id];
   if (cached && cached.key === key) {
+    if (computeTimer) { clearTimeout(computeTimer); computeTimer = null; }
     paintProbs(cached.result, false);
   } else {
+    if (computeTimer) clearTimeout(computeTimer);
+    ++computeSeq; // 连击即作废在途推算（其渐进刷新不再落盘）
     $("warning").classList.add("hidden");
-    $("statTotal").textContent = "推演中…";
+    $("statTotal").textContent = "…";
     $("statBest").textContent = "…";
-    startCompute(++computeSeq, key);
+    boardEl.querySelectorAll(".cell").forEach(el => {
+      if (cellState[+el.dataset.i].state === "unknown")
+        el.querySelector(".prob").style.opacity = ".45"; // 旧数字半透明示意「待刷新」
+    });
+    computeTimer = setTimeout(() => {
+      computeTimer = null;
+      startCompute(computeSeq, boardKey()); // 静默后再取签名，排除窗口期内的连击
+    }, COMPUTE_DEBOUNCE_MS);
+    if (skipDebounce) { // 切关/开关/弹窗应答等离散动作：跳过防抖立即推演
+      clearTimeout(computeTimer);
+      computeTimer = null;
+      startCompute(computeSeq, boardKey());
+    }
   }
 }
 
@@ -1132,6 +1151,7 @@ function paintProbs(result, fresh) {
     const cs = cellState[i];
     const probEl = el.querySelector(".prob");
     if (cs.state !== "unknown") { el.classList.remove("best"); return; }
+    probEl.style.opacity = ""; // 恢复防抖期间的半透明示意
     if (probValid) {
       const p = result.prob[i];
       const pct = p >= 0.095 ? Math.round(p * 100) + "%" : (p * 100).toFixed(1) + "%";
@@ -1447,7 +1467,7 @@ function describeGroup(cells) {
 function runConfirmFlow(autoCount, noReopen = false) {
   const finish = (a, count) => {
     const pending = a.analysis.filter(g => g.status === "ambiguous" || g.status === "unknown");
-    render(); // 确认动作改变了棋盘（★ 着色 / 💧 排除），立即刷新
+    render(true); // 确认动作改变了棋盘（★ 着色 / 💧 排除），立即刷新
     if (!noReopen && pending.length) {
       buildConfirmDialog(a, count);
       $("confirmOverlay").classList.remove("hidden");
@@ -1467,7 +1487,7 @@ function runConfirmFlow(autoCount, noReopen = false) {
       if (confirmGroup(g.cells)) okCount++;
     }
     if (!okCount) { // 全部确认失败（与已确认艇相邻等），异常情况需用户知晓 → 弹窗
-      render();
+      render(true);
       buildConfirmDialog(a, autoCount);
       $("confirmOverlay").classList.remove("hidden");
       return;
@@ -1523,7 +1543,7 @@ function buildConfirmDialog(a, autoCount) {
       btn.className = "ci-btn";
       btn.textContent = "是";
       btn.addEventListener("click", () => {
-        if (!confirmGroup(g.cells)) { render(); return; } // 校验失败已在 confirmGroup 内提醒
+        if (!confirmGroup(g.cells)) { render(true); return; } // 校验失败已在 confirmGroup 内提醒
         askedGroups.add(g.cells.join(",")); // 实际回答后才记录“已询问”（点空白关闭会再次询问）
         $("confirmOverlay").classList.add("hidden"); // 回答后直接关闭，减少额外交互
         runConfirmFlow(0, true); // 自动级联确认新 forced 并轻提示；不再弹窗
@@ -1640,8 +1660,8 @@ boardEl.addEventListener("contextmenu", e => {
   maybeAutoConfirm(); // 出现新的可确认潜艇组时主动弹窗询问
 });
 
-// 相邻规则切换后重新推算
-$("adjacentToggle").addEventListener("change", render);
+// 相邻规则切换后重新推算（离散动作，跳过防抖）
+$("adjacentToggle").addEventListener("change", () => render(true));
 
 // —— 菱形视图开关（仅显示效果；偏好记忆） ——
 function applyDiamondView(on) {
