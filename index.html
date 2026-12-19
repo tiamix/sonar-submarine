@@ -1,0 +1,1651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>声呐寻潜助手 · 潜艇概率推演</title>
+<style>
+  :root {
+    --cell: 72px;
+    --gap: 6px;
+    --bg: #04080f;
+    --panel: rgba(13, 28, 50, .62);
+    --line: rgba(126, 184, 255, .16);
+    --text: #e8f2ff;
+    --dim: #7e97ba;
+    --accent: #45d6ff;
+    --gold: #ffc94d;
+    --water: #0e2a47;
+    --water-revealed: #081726;
+    --sub-amber: #ffab2e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(1100px 620px at 50% -12%, #0d2140 0%, rgba(13, 33, 64, 0) 62%),
+      radial-gradient(900px 720px at 90% 112%, rgba(69, 214, 255, .07) 0%, rgba(69, 214, 255, 0) 60%),
+      var(--bg);
+    color: var(--text);
+    font-family: "PingFang SC", "Microsoft YaHei", -apple-system, sans-serif;
+    min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 28px 20px 48px;
+    user-select: none; -webkit-user-select: none;
+  }
+  /* 声呐网格底纹（纯装饰，不拦截交互） */
+  body::before {
+    content: "";
+    position: fixed; inset: 0; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(126, 184, 255, .04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(126, 184, 255, .04) 1px, transparent 1px);
+    background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(1300px 900px at 50% 0%, #000 25%, transparent 82%);
+    mask-image: radial-gradient(1300px 900px at 50% 0%, #000 25%, transparent 82%);
+  }
+  header { text-align: center; margin-bottom: 24px; }
+  header h1 {
+    font-size: 30px; letter-spacing: 12px; text-indent: 12px; font-weight: 800;
+    background: linear-gradient(180deg, #c9edff 0%, var(--accent) 55%, #1d8fc9 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 0 24px rgba(69, 214, 255, .3));
+  }
+  header .sub { color: var(--dim); font-size: 13px; margin-top: 8px; letter-spacing: 1px; }
+  header .moves { color: var(--dim); font-size: 13px; margin-top: 6px; }
+  header .moves b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+  /* 海域靠左、面板贴右边缘：space-between + 限宽容器 */
+  main {
+    display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap;
+    justify-content: space-between;
+    width: 100%; max-width: 1380px;
+  }
+
+  /* ===== 棋盘 ===== */
+  .board-wrap { position: relative; }
+  #board {
+    display: grid;
+    grid-template-columns: 22px repeat(7, var(--cell));
+    gap: var(--gap);
+    background: linear-gradient(165deg, rgba(17, 36, 66, .78) 0%, rgba(7, 17, 32, .88) 100%);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 14px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(170, 215, 255, .08);
+  }
+  /* ===== 菱形视图：海域整体旋转 45°（贴合游戏等距视角），文字保持正向 ===== */
+  #board { transition: transform .25s ease; }
+  #board.diamond { transform: rotate(45deg) scale(.72); } /* 1/√2 缩放使旋转后占位不变 */
+  #board.diamond .lab,
+  #board.diamond .glyph { transform: rotate(-45deg) scale(1.39); }
+  /* .prob 是整格容器（inset:0），整块 scale 会超出格子边界 → 只反旋，用字号补偿棋盘 0.72 缩放（11/0.72≈15px） */
+  #board.diamond .prob { transform: rotate(-45deg); font-size: 15px; }
+  /* 概率文字在方形视图贴右下角；菱形视图改为整格居中，避免随旋转偏到菱格下角 */
+  #board.diamond .prob {
+    inset: 0;
+    right: auto; bottom: auto;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .lab {
+    display: flex; align-items: center; justify-content: center;
+    color: rgba(126, 151, 186, .8); font-size: 11px; font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .cell {
+    width: var(--cell); height: var(--cell);
+    border-radius: 12px;
+    background: linear-gradient(165deg, #14355f 0%, var(--water) 72%);
+    border: 1px solid rgba(96, 168, 235, .22);
+    box-shadow: inset 0 1px 0 rgba(170, 215, 255, .1);
+    position: relative;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: transform .1s ease, box-shadow .15s ease, border-color .15s;
+  }
+  .cell:hover {
+    transform: translateY(-2px);
+    border-color: rgba(120, 200, 255, .5);
+    box-shadow: 0 8px 20px rgba(69, 214, 255, .2), inset 0 1px 0 rgba(170, 215, 255, .12);
+  }
+  .cell .glyph { font-size: 22px; line-height: 1; filter: drop-shadow(0 0 6px rgba(0, 0, 0, .35)); }
+  .cell .prob {
+    position: absolute; right: 5px; bottom: 3px;
+    font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: 11px; font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--dim);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, .6);
+  }
+  .cell.fact-water {
+    background: linear-gradient(165deg, #0a1a2e 0%, var(--water-revealed) 80%);
+    border-color: rgba(70, 110, 165, .18);
+  }
+  .cell.fact-water .glyph { color: #2a5688; font-size: 16px; }
+  .cell.fact-water.auto { background: linear-gradient(165deg, #0b2138 0%, #081b31 80%); border-color: rgba(69, 190, 255, .3); }
+  .cell.fact-water.auto .glyph { color: #4db4ec; }
+  .cell.fact-sub {
+    background: linear-gradient(165deg, #8a5306 0%, #5e3804 80%);
+    border-color: rgba(255, 171, 46, .55);
+    box-shadow: inset 0 1px 0 rgba(255, 213, 138, .25), 0 0 14px rgba(255, 171, 46, .18);
+  }
+  .cell.fact-sub .glyph { color: #ffd58a; font-size: 20px; }
+  /* 已确认潜艇按组着色 */
+  .cell.ship-0 { background: linear-gradient(165deg, #c25a0c, #7c2d12); border-color: #ffab2e; }
+  .cell.ship-1 { background: linear-gradient(165deg, #0a6bb0, #0c4a6e); border-color: #45d6ff; }
+  .cell.ship-2 { background: linear-gradient(165deg, #cf2b74, #831843); border-color: #f472b6; }
+  .cell.ship-3 { background: linear-gradient(165deg, #7434e6, #4c1d95); border-color: #a78bfa; }
+  .cell.ship-4 { background: linear-gradient(165deg, #1a9450, #14532d); border-color: #4ade80; }
+  .cell.ship-5 { background: linear-gradient(165deg, #d32626, #7f1d1d); border-color: #f87171; }
+  .cell[class*="ship-"] .glyph { color: rgba(255, 255, 255, .94); }
+  .cell[class*="ship-"] { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 0 16px rgba(0, 0, 0, .3); }
+  /* 推荐下一翻：金色描边 + 声呐脉冲扩散圈 */
+  .cell.best {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 1px rgba(255, 201, 77, .5), 0 0 24px rgba(255, 201, 77, .3);
+  }
+  .cell.best::after {
+    content: "";
+    position: absolute; inset: 2px;
+    border-radius: 10px;
+    border: 2px solid rgba(255, 201, 77, .75);
+    animation: ping 1.7s ease-out infinite;
+    pointer-events: none;
+  }
+  @keyframes ping {
+    0% { transform: scale(.96); opacity: .9; }
+    75%, 100% { transform: scale(1.14); opacity: 0; }
+  }
+
+  .warning {
+    margin-top: 12px; padding: 9px 16px;
+    background: rgba(255, 201, 77, .1);
+    border: 1px solid rgba(255, 201, 77, .38);
+    border-radius: 10px;
+    color: var(--gold); font-size: 13px;
+  }
+  .hidden { display: none !important; }
+
+  /* ===== 侧栏 ===== */
+  .panel {
+    width: 320px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 20px;
+    display: flex; flex-direction: column; gap: 18px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .45);
+  }
+  .panel h2 {
+    font-size: 11px; color: var(--dim); letter-spacing: 3px; font-weight: 700;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .panel h2::before {
+    content: ""; width: 3px; height: 12px; border-radius: 2px;
+    background: linear-gradient(180deg, var(--accent), rgba(69, 214, 255, .15));
+  }
+  .panel .level-name { font-size: 17px; color: var(--text); font-weight: 700; letter-spacing: 1px; }
+  .panel .level-meta { color: var(--dim); font-size: 13px; margin-top: 6px; line-height: 1.8; }
+  .panel .level-meta b { color: var(--accent); }
+  /* ===== 顶部关卡条 ===== */
+  .level-bar {
+    display: flex; gap: 8px;
+    width: 100%; max-width: 1380px;
+    overflow-x: auto; padding: 3px 2px 9px;
+    scrollbar-width: thin;
+  }
+  .level-tab {
+    flex: 0 0 auto; padding: 7px 16px 6px; font-size: 13px; font-weight: 700;
+    background: rgba(126, 184, 255, .06); color: var(--dim);
+    border: 1px solid var(--line); border-radius: 11px;
+    cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    transition: background .15s, border-color .15s, color .15s, transform .15s, box-shadow .15s;
+  }
+  .level-tab:hover { color: var(--text); border-color: rgba(120, 200, 255, .42); transform: translateY(-1px); }
+  .level-tab .tab-found { font-size: 10px; font-weight: 600; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .level-tab.active {
+    background: linear-gradient(165deg, rgba(69, 214, 255, .2), rgba(69, 214, 255, .05));
+    border-color: var(--accent); color: var(--accent);
+    box-shadow: 0 0 16px rgba(69, 214, 255, .22);
+  }
+  .level-tab.active .tab-found { color: var(--accent); }
+  .level-tab.done:not(.active) { color: var(--text); }
+  .level-tab.done .tab-found { color: #52e5a3; }
+  .panel h2 .h2-side { margin-left: auto; letter-spacing: 0; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+  /* 战况指标卡 */
+  .metric-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+  .metric {
+    background: rgba(126, 184, 255, .06);
+    border: 1px solid var(--line);
+    border-radius: 10px; padding: 7px 4px 6px; text-align: center;
+  }
+  .metric span { display: block; font-size: 11px; color: var(--dim); margin-bottom: 2px; }
+  .metric b { font-size: 16px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .metric b.ok-num { color: #52e5a3; }
+  .metric b.warn-num { color: #ff7b7b; }
+  .stat-note { font-size: 11px; color: rgba(126, 151, 186, .7); margin-top: 7px; min-height: 14px; }
+  .stat-note.good { color: #52e5a3; }
+  .stat-note.bad { color: var(--gold); }
+  /* 舰队进度：按长度合并卡片 + 逐艘小块 */
+  .fleet-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .fleet-card {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(126, 184, 255, .05);
+    border: 1px solid var(--line);
+  }
+  .fleet-card.all { border-color: rgba(82, 229, 163, .5); background: rgba(82, 229, 163, .07); }
+  .fleet-card-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); margin-bottom: 6px; }
+  .fleet-card.all .fleet-card-head { color: var(--text); }
+  .fleet-card-num { font-variant-numeric: tabular-nums; }
+  .fleet-card.all .fleet-card-num { color: #52e5a3; font-weight: 700; }
+  .fleet-card-ships { display: flex; gap: 6px; flex-wrap: wrap; }
+  .fleet-ship { display: flex; gap: 2px; }
+  .fleet-ship i { width: 13px; height: 8px; border-radius: 2.5px; background: rgba(126, 184, 255, .07); border: 1px solid rgba(126, 184, 255, .22); }
+  .fleet-ship.found i {
+    background: linear-gradient(160deg, #ffc94d, #b45309);
+    border-color: var(--gold);
+    box-shadow: 0 0 6px rgba(255, 201, 77, .4);
+  }
+  /* 滑动开关（纯 CSS，input 仍为 checkbox） */
+  .switch { position: relative; width: 38px; height: 21px; flex: 0 0 auto; }
+  .switch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+  .switch i {
+    position: absolute; inset: 0; border-radius: 99px;
+    background: rgba(126, 184, 255, .14);
+    border: 1px solid var(--line);
+    transition: background .18s, border-color .18s;
+    pointer-events: none;
+  }
+  .switch i::after {
+    content: ""; position: absolute; left: 2px; top: 2px;
+    width: 15px; height: 15px; border-radius: 50%;
+    background: #9db8d9;
+    transition: transform .18s ease, background .18s;
+  }
+  .switch input:checked + i { background: rgba(69, 214, 255, .35); border-color: var(--accent); }
+  .switch input:checked + i::after { transform: translateX(17px); background: var(--accent); }
+  .stat-box {
+    background: rgba(69, 214, 255, .06);
+    border: 1px solid rgba(69, 214, 255, .28);
+    border-radius: 12px; padding: 13px 14px;
+    font-size: 14px; line-height: 1.75;
+    box-shadow: inset 0 1px 0 rgba(170, 215, 255, .08);
+  }
+  .stat-box b { color: var(--accent); }
+  .stat-box .best-line { color: var(--gold); font-weight: 600; }
+  .opt-row {
+    display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--dim); cursor: pointer;
+    padding: 9px 12px;
+    background: rgba(126, 184, 255, .05);
+    border: 1px solid var(--line); border-radius: 10px;
+    transition: border-color .15s, color .15s;
+  }
+  .opt-row > span:last-child { flex: 1; }
+  .opt-row:hover { border-color: rgba(120, 200, 255, .35); color: var(--text); }
+  .opt-row input { accent-color: var(--accent); }
+  .help { font-size: 12.5px; color: var(--dim); line-height: 1.95; }
+  .help kbd {
+    background: rgba(126, 184, 255, .1); border: 1px solid rgba(120, 180, 255, .3); border-radius: 5px;
+    padding: 1px 7px; font-size: 11px; color: var(--text);
+  }
+  .help b { color: var(--text); }
+  button.primary {
+    background: linear-gradient(165deg, #35c9f7, #0b7cb5);
+    color: #fff; border: none; border-radius: 12px;
+    padding: 11px 0; font-size: 15px; font-weight: 700;
+    cursor: pointer; letter-spacing: 3px;
+    box-shadow: 0 8px 22px rgba(47, 196, 245, .28), inset 0 1px 0 rgba(255, 255, 255, .25);
+    transition: filter .15s, transform .15s;
+  }
+  button.primary:hover { filter: brightness(1.12); transform: translateY(-1px); }
+  button.primary:active { transform: translateY(0); }
+  .panel-actions { display: flex; gap: 8px; }
+  .panel-actions .primary { flex: 1; }
+  .help-btn {
+    width: 46px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(126, 184, 255, .08); color: var(--accent);
+    font-size: 18px; font-weight: 700; cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .help-btn:hover { border-color: var(--accent); }
+  .future-note { font-size: 11px; color: rgba(126, 151, 186, .6); line-height: 1.7; }
+
+  /* ===== 确认潜艇弹窗 ===== */
+  .overlay {
+    position: fixed; inset: 0;
+    background: rgba(2, 7, 14, .66);
+    backdrop-filter: blur(7px);
+    -webkit-backdrop-filter: blur(7px);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 50;
+  }
+  .overlay.hidden { display: none; }
+  .win-card {
+    background: linear-gradient(170deg, #12253f 0%, #0b1930 100%);
+    border: 1px solid rgba(255, 201, 77, .5);
+    border-radius: 18px;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, .6), 0 0 44px rgba(255, 201, 77, .12);
+    max-height: 86vh; overflow-y: auto;
+  }
+  .confirm-card { text-align: left; max-width: 460px; padding: 26px 30px; }
+  .confirm-card h2 { text-align: center; font-size: 20px; letter-spacing: 3px; }
+  .confirm-hint { font-size: 12.5px; color: var(--dim); line-height: 1.8; margin: 10px 0 14px; }
+  .confirm-item {
+    background: rgba(69, 214, 255, .05);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 11px 15px;
+    margin-bottom: 10px;
+  }
+  .ci-desc { font-size: 14px; font-weight: 600; color: var(--text); }
+  .ci-status { font-size: 12.5px; color: var(--dim); line-height: 1.7; margin: 6px 0 8px; }
+  .ci-status.ok { color: #52e5a3; }
+  .ci-status.warn { color: var(--gold); }
+  .ci-status.bad { color: #ff7b7b; }
+  .ci-btn {
+    background: linear-gradient(165deg, #ffab2e, #b45309);
+    color: #fff; border: none; border-radius: 9px;
+    padding: 6px 18px; font-size: 13px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 4px 12px rgba(255, 171, 46, .25);
+    transition: filter .15s, transform .15s;
+  }
+  .ci-btn:hover { filter: brightness(1.15); transform: translateY(-1px); }
+  .ci-btn + .ci-btn { margin-left: 8px; }
+  .ci-btn.ghost {
+    background: rgba(126, 184, 255, .08); border: 1px solid rgba(120, 180, 255, .3); color: var(--text);
+    box-shadow: none;
+  }
+  .confirm-empty { color: var(--dim); font-size: 13px; padding: 6px 0 10px; }
+  .confirm-card .primary { width: 100%; margin-top: 6px; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 36px;
+    transform: translateX(-50%) translateY(20px);
+    background: rgba(14, 30, 52, .92); border: 1px solid rgba(69, 214, 255, .35);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, .5), 0 0 18px rgba(69, 214, 255, .12);
+    backdrop-filter: blur(8px);
+    color: var(--text); font-size: 14px;
+    padding: 10px 24px; border-radius: 99px;
+    opacity: 0; pointer-events: none;
+    transition: opacity .25s, transform .25s;
+    z-index: 60;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 760px) {
+    :root { --cell: 44px; --gap: 4px; }
+    main { gap: 16px; }
+    .panel { width: min(92vw, 420px); }
+    body::before { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>声呐寻潜助手</h1>
+  <div class="sub">对照真实游戏录入翻格结果 · 实时推算剩余格子的潜艇概率</div>
+  <div class="moves">已翻开：<b id="flippedCount">0</b>/<b id="totalCells">49</b> 格 · 潜艇格：<b id="subCount">0</b>/<b id="subTotal">12</b></div>
+</header>
+
+<nav class="level-bar" id="levelTabs"></nav>
+
+<main>
+  <section class="board-wrap">
+    <div id="board"></div>
+    <div id="warning" class="warning hidden"></div>
+  </section>
+
+  <aside class="panel">
+    <div>
+      <div class="level-name" id="levelName"></div>
+      <div class="level-meta" id="levelMeta"></div>
+    </div>
+
+    <div>
+      <h2>战况</h2>
+      <div class="metric-grid">
+        <div class="metric"><span>已点</span><b id="statClicks">0</b></div>
+        <div class="metric"><span>潜艇</span><b id="pSub" class="ok-num">0/0</b></div>
+        <div class="metric"><span>点错</span><b id="statWater">0</b></div>
+        <div class="metric"><span>节省</span><b id="statSaved">—</b></div>
+      </div>
+      <div class="stat-note" id="blindNote"></div>
+      <div class="stat-note" id="perfNote"></div>
+    </div>
+
+    <div>
+      <h2>舰队进度 <span class="h2-side" id="pConfirmed">0/0 艘</span></h2>
+      <div id="fleetProgress" class="fleet-grid"></div>
+    </div>
+
+    <div class="stat-box" id="statBox">
+      <div>可行布局总数：<b id="statTotal">—</b></div>
+      <div class="best-line" id="statBest">—</div>
+    </div>
+
+    <label class="opt-row">
+      <span class="switch"><input type="checkbox" id="adjacentToggle"><i></i></span>
+      <span>允许潜艇相邻贴合（默认不相邻，含斜角）</span>
+    </label>
+
+    <label class="opt-row">
+      <span class="switch"><input type="checkbox" id="diamondToggle"><i></i></span>
+      <span>菱形视图（海域旋转 45°，仅显示效果，推演不受影响）</span>
+    </label>
+
+    <div class="panel-actions">
+      <button class="primary" id="clearBtn">清空棋盘</button>
+      <button class="help-btn" id="helpBtn" title="操作说明">?</button>
+    </div>
+  </aside>
+</main>
+
+<div id="confirmOverlay" class="overlay hidden">
+  <div class="win-card confirm-card">
+    <h2>⚓ 确认完整潜艇</h2>
+    <div class="confirm-hint">
+      工具找出当前所有未确认的 ● 潜艇格连通组（潜艇互不相邻，同一连通组必属同一艘艇）。
+      推演能确定的会自动确认；确定不了的由你判断。确认后该艇周边 1 格自动录为海水（💧），不再进入概率统计。
+      若你确定它<b>还不是</b>完整潜艇（必然属于更大艇的一部分），可选「否」——推演会排除它作为完整艇的可能，让概率更精确。
+    </div>
+    <div id="confirmList"></div>
+    <div class="confirm-hint" style="margin-top:10px">点「是 / 否」后弹窗自动关闭；点空白处也可关闭。</div>
+  </div>
+</div>
+
+<div id="doneOverlay" class="overlay hidden">
+  <div class="win-card confirm-card">
+    <h2>🎉 全部潜艇已找到！</h2>
+    <div id="doneBody"></div>
+    <button class="primary" id="doneCloseBtn">关闭</button>
+  </div>
+</div>
+
+<div id="helpOverlay" class="overlay hidden">
+  <div class="win-card confirm-card">
+    <h2>操作说明</h2>
+    <div class="help">
+      <div><kbd>左键</kbd> 循环：<b>未翻开 → ≈海水 → 未翻开</b>（●潜艇 → ≈海水，用于纠正）</div>
+      <div><kbd>右键</kbd> 循环：<b>任意状态 → ●潜艇 → 未翻开</b></div>
+      <div>对照真实游戏：翻出海水点左键，翻出潜艇点右键</div>
+      <div>棋盘没有任何隐藏信息，全部由你录入；金框格子 = 概率最高的下一翻</div>
+      <div>「⚓ 确认完整潜艇」：找出 ● 连通组，推演能确定的自动确认（只给轻提示、不打断操作，周边 1 格自动排除为 💧）；确定不了的弹窗问你；点击已确认的 ★ 格可整组撤销</div>
+      <div>弹窗中选「否，还不是完整艇」= 记录该组必属更大艇的一部分，推演会据此排除它作为整艇的可能（组延伸后该记录自动失效）</div>
+      <div>规则保护：与已确认潜艇相邻（含斜角）的格子禁止标记为 ●，会弹出提醒——两艇之间至少间隔 1 格</div>
+      <div>录入较少时组合数巨大，自动改用抽样估算（≈ 标记）；录入越多推算越精确越快</div>
+      <div>点击统计：每格第一次录入记一次真实游戏点击（修正记录不重复计数）；全部潜艇找到后弹窗对比「无辅助工具的盲搜期望」与实际点击数</div>
+      <div>基准线：模拟对局显示跟随推荐时「点错 ÷ 潜艇格数」平均约 0.7~0.9——≤100% 即正常发挥，≤70% 属优秀，超过则可能没跟推荐走</div>
+      <div class="future-note" style="margin-top:10px">关卡集中配置在 LEVELS 表中：第 1~8 关已全部配置、可随时切换，各关录入进度独立保存。</div>
+    </div>
+    <button class="primary" id="helpCloseBtn">知道了</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/* ==================== LOGIC-BEGIN（纯逻辑，无 DOM 依赖） ==================== */
+
+// 关卡配置表：辅助工具，不生成布局，只定义推算用的规格。
+// 第 1~4 关预留待配置；第 5、6 关已配置，可在侧栏切换。
+const LEVELS = [
+  { id: 1, name: "第 1 关", rows: 3, cols: 3, fleet: [3] },
+  { id: 2, name: "第 2 关", rows: 4, cols: 4, fleet: [2, 2] },
+  { id: 3, name: "第 3 关", rows: 5, cols: 5, fleet: [3, 2, 2] },
+  { id: 4, name: "第 4 关", rows: 6, cols: 6, fleet: [4, 3, 2] },
+  { id: 5, name: "第 5 关", rows: 7, cols: 7, fleet: [4, 3, 3, 2] },
+  { id: 6, name: "第 6 关", rows: 8, cols: 8, fleet: [5, 3, 3, 2, 2] },
+  { id: 7, name: "第 7 关", rows: 9, cols: 9, fleet: [5, 4, 3, 3, 2, 2] },
+  { id: 8, name: "第 8 关", rows: 10, cols: 10, fleet: [5, 4, 4, 3, 3, 2, 2] },
+];
+const CURRENT_LEVEL_INDEX = 7;
+
+const NEIGHBORS = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+function popcount16(x) { let c = 0; while (x) { c += x & 1; x >>= 1; } return c; }
+
+/**
+ * 回溯枚举全部舰队组合（行位掩码引擎）
+ * - 每行占用状态压缩为 16 位整数，摆位预计算“自身掩码/足迹掩码（自身+8邻域）”，
+ *   一次按位与同时完成重叠与相邻判定
+ * - 与已录入海水冲突的摆位在预处理阶段剔除；末艇按“必含格覆盖数”分桶直接计数
+ * - 等长艇视为同型去重（结果与不去重一致）；fleetLens 内部按长度降序，计数映射回原顺序
+ * - opts.maxVisits: 递推步数预算，超过则中止（aborted=true），用于限时精确推算
+ * 返回 { total, countPerShip[i][p], shipCells[i][p] = 格子索引数组, aborted }
+ */
+function enumerateFleet(fleetLens, rows, cols, cellState, opts = {}) {
+  const allowAdjacent = !!opts.allowAdjacent;
+  const maxVisits = opts.maxVisits || Infinity;
+  const facts = prepareFacts(fleetLens, rows, cols, cellState);
+  if (facts.inconsistent) {
+    return { total: 0, countPerShip: [], shipCells: [], aborted: false };
+  }
+  const { waterRow, shipRow, mustRow, mustCount, pool } = facts;
+  if (pool.length === 0) {
+    return { total: mustCount === 0 ? 1 : 0, countPerShip: [], shipCells: [], aborted: false };
+  }
+
+  // 按长度降序处理（等长相邻以便去重），计数最后映射回原顺序
+  const order = pool.map((len, i) => ({ len, i }))
+    .sort((a, b) => b.len - a.len || a.i - b.i);
+
+  const placements = order.map(o => buildPlacementMasks(o.len, rows, cols, waterRow, shipRow, mustRow, allowAdjacent));
+  // 「否，还不是完整艇」约束：被用户否定的连通组，禁止同长度的整艇恰好落在其上
+  // （组内格子必属同一艘艇，长度更大的整艇覆盖它不受影响；等价于精确封禁该摆位）
+  const deniedKeys = collectDeniedKeys(rows, cols, cellState);
+  if (deniedKeys.size) {
+    for (let s = 0; s < placements.length; s++) {
+      placements[s] = placements[s].filter(P => !deniedKeys.has(P.cells.join(",")));
+    }
+  }
+  const buckets = placements.map(bucketByCovers);
+  const countPerShip = placements.map(p => new Float64Array(p.length));
+  const occupied = new Uint16Array(rows);
+  const chosen = new Array(order.length).fill(-1);
+  let total = 0, visits = 0;
+
+  // 后缀和剪枝：剩余潜艇总格数必须 >= 尚未覆盖的必含格
+  const suffix = new Array(order.length + 1).fill(0);
+  for (let i = order.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + order[i].len;
+
+  const ABORT = { abort: true };
+  const last = order.length - 1;
+  try {
+    (function rec(i, uncovered) {
+      if (++visits > maxVisits) throw ABORT;
+      if (uncovered > suffix[i]) return;
+      const pl = placements[i];
+      // 等长艇去重：相同长度的潜艇视为同型，强制摆位序号递增
+      const minP = i > 0 && order[i].len === order[i - 1].len ? chosen[i - 1] + 1 : 0;
+      if (i === last) {
+        // 末艇直接计数：只扫“恰好覆盖剩余必含格”的摆位桶
+        const bucket = buckets[i][uncovered];
+        if (bucket) for (const p of bucket) {
+          if (++visits > maxVisits) throw ABORT;
+          if (p < minP) continue;
+          const P = pl[p];
+          const mask = allowAdjacent ? P.cellMask : P.footMask;
+          let fits = true;
+          // 足迹比艇身多向上下各延伸一行，检查范围必须覆盖 rMin-1 ~ rMax+1
+          const rFrom = Math.max(0, P.rMin - 1), rTo = Math.min(rows - 1, P.rMax + 1);
+          for (let r = rFrom; r <= rTo; r++) {
+            if (occupied[r] & mask[r]) { fits = false; break; }
+          }
+          if (!fits) continue;
+          total++;
+          for (let s = 0; s < i; s++) countPerShip[s][chosen[s]]++;
+          countPerShip[i][p]++;
+        }
+        return;
+      }
+      for (let p = minP; p < pl.length; p++) {
+        const P = pl[p];
+        const mask = allowAdjacent ? P.cellMask : P.footMask;
+        let fits = true;
+        const rFrom = Math.max(0, P.rMin - 1), rTo = Math.min(rows - 1, P.rMax + 1);
+        for (let r = rFrom; r <= rTo; r++) {
+          if (occupied[r] & mask[r]) { fits = false; break; }
+        }
+        if (!fits) continue;
+        for (let r = P.rMin; r <= P.rMax; r++) occupied[r] |= P.cellMask[r];
+        chosen[i] = p;
+        rec(i + 1, uncovered - P.covers);
+        for (let r = P.rMin; r <= P.rMax; r++) occupied[r] &= ~P.cellMask[r];
+        chosen[i] = -1;
+      }
+    })(0, mustCount);
+  } catch (e) {
+    if (e === ABORT) return { total, countPerShip, shipCells: null, aborted: true };
+    throw e;
+  }
+
+  // 计数与摆位映射回原始舰队顺序（pool 为扣除已确认艇后的舰队）
+  const outCounts = new Array(pool.length);
+  const outCells = new Array(pool.length);
+  order.forEach((o, pos) => {
+    outCounts[o.i] = countPerShip[pos];
+    outCells[o.i] = placements[pos].map(P => P.cells);
+  });
+  return { total, countPerShip: outCounts, shipCells: outCells, aborted: false };
+}
+
+/**
+ * 事实预处理：把录入状态折算成引擎约束
+ * - ≈海水 → 不可有潜艇（waterRow）
+ * - ●潜艇（未确认）→ 必须有潜艇覆盖（mustRow）
+ * - ●潜艇（已确认）→ 该艇已从舰队池中扣除，其格子视为已知占用
+ *   （shipRow：禁止重叠；不允许相邻时也禁止相邻）
+ * 返回 { waterRow, shipRow, mustRow, mustCount, pool, inconsistent }
+ */
+function prepareFacts(fleetLens, rows, cols, cellState) {
+  const waterRow = new Uint16Array(rows);
+  const shipRow = new Uint16Array(rows);
+  const mustRow = new Uint16Array(rows);
+  let mustCount = 0;
+  const groupLens = {};
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cs = cellState[r * cols + c];
+      if (cs.state === "water") waterRow[r] |= 1 << c;
+      else if (cs.state === "sub") {
+        if (cs.confirmed) {
+          shipRow[r] |= 1 << c;
+          groupLens[cs.confGroup] = cs.confLen;
+        } else {
+          mustRow[r] |= 1 << c;
+          mustCount++;
+        }
+      }
+    }
+  }
+  // 已确认潜艇从舰队池中扣除
+  const pool = [...fleetLens];
+  for (const len of Object.values(groupLens)) {
+    const idx = pool.indexOf(len);
+    if (idx === -1) return { inconsistent: true };
+    pool.splice(idx, 1);
+  }
+  return { waterRow, shipRow, mustRow, mustCount, pool, inconsistent: false };
+}
+
+/**
+ * 预计算某艘潜艇的全部摆位掩码（剔除与事实冲突的摆位）
+ * - 与海水/已确认艇重叠 → 剔除
+ * - 不允许相邻时，与已确认艇相邻（含斜角）也剔除
+ */
+function buildPlacementMasks(len, rows, cols, waterRow, shipRow, mustRow, allowAdjacent) {
+  const list = [];
+  for (const horiz of [true, false]) {
+    const rMax = horiz ? rows - 1 : rows - len;
+    const cMax = horiz ? cols - len : cols - 1;
+    for (let r = 0; r <= rMax; r++) {
+      for (let c = 0; c <= cMax; c++) {
+        const cellMask = new Uint16Array(rows);
+        const nbMask = new Uint16Array(rows);
+        const cells = [];
+        for (let k = 0; k < len; k++) {
+          const rr = r + (horiz ? 0 : k), cc = c + (horiz ? k : 0);
+          cellMask[rr] |= 1 << cc;
+          for (const [dr, dc] of NEIGHBORS) {
+            const nr = rr + dr, nc = cc + dc;
+            if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) nbMask[nr] |= 1 << nc;
+          }
+          cells.push(rr * cols + cc);
+        }
+        const footMask = new Uint16Array(rows);
+        for (let rr = 0; rr < rows; rr++) footMask[rr] = cellMask[rr] | nbMask[rr];
+        let bad = false;
+        for (let rr = 0; rr < rows; rr++) {
+          if (cellMask[rr] & (waterRow[rr] | shipRow[rr])) { bad = true; break; }
+          if (!allowAdjacent && (footMask[rr] & shipRow[rr])) { bad = true; break; }
+        }
+        if (bad) continue;
+        let rMin = 0; while (!cellMask[rMin]) rMin++;
+        let rTop = rows - 1; while (!cellMask[rTop]) rTop--;
+        let covers = 0;
+        for (let rr = rMin; rr <= rTop; rr++) covers += popcount16(cellMask[rr] & mustRow[rr]);
+        list.push({ rMin, rMax: rTop, cellMask, footMask, cells, covers });
+      }
+    }
+  }
+  return list;
+}
+
+// 按必含格覆盖数分桶（末艇直接计数用）
+function bucketByCovers(list) {
+  const buckets = [];
+  for (let p = 0; p < list.length; p++) {
+    const cv = list[p].covers;
+    (buckets[cv] || (buckets[cv] = [])).push(p);
+  }
+  return buckets;
+}
+
+function probFrom(res, n) {
+  const prob = new Float64Array(n);
+  const shipCount = res.countPerShip.length;
+  if (res.total > 0) {
+    for (let s = 0; s < shipCount; s++) {
+      const cp = res.countPerShip[s], cellsList = res.shipCells[s];
+      for (let p = 0; p < cellsList.length; p++) {
+        const cnt = cp[p];
+        if (!cnt) continue;
+        const cells = cellsList[p];
+        for (let k = 0; k < cells.length; k++) prob[cells[k]] += cnt;
+      }
+    }
+    for (let i = 0; i < n; i++) prob[i] /= res.total;
+  }
+  return prob;
+}
+
+// 精确推算（完整枚举）
+function computeProbabilities(fleetLens, rows, cols, cellState, opts = {}) {
+  const res = enumerateFleet(fleetLens, rows, cols, cellState, opts);
+  return { total: res.total, prob: probFrom(res, rows * cols), aborted: res.aborted };
+}
+
+/**
+ * 蒙特卡洛估算器（可分片续算）：整组独立随机抽摆位、任何冲突即整组拒绝（无偏），
+ * 与枚举相同的等长去重口径。run(batchMs, stopAtAccepted) 在限定毫秒内继续抽样，
+ * 可多次调用分片执行（不阻塞界面）；snapshot 返回当前累计结果。
+ */
+function createMCSampler(fleetLens, rows, cols, cellState, opts) {
+  const allowAdjacent = !!opts.allowAdjacent;
+  const facts = prepareFacts(fleetLens, rows, cols, cellState);
+  if (facts.inconsistent || facts.pool.length === 0) {
+    return { empty: true, snapshot: () => ({ accepted: 0, attempts: 0, cellHits: new Float64Array(rows * cols), estTotal: 0 }),
+             run: () => ({ accepted: 0, attempts: 0, done: true }) };
+  }
+  const { waterRow, shipRow, mustRow, mustCount, pool } = facts;
+  const order = pool.map((len, i) => ({ len, i }))
+    .sort((a, b) => b.len - a.len || a.i - b.i);
+  const placements = order.map(o => buildPlacementMasks(o.len, rows, cols, waterRow, shipRow, mustRow, allowAdjacent));
+  // 与枚举相同的「否定整艇摆位」过滤（保持抽样口径一致）
+  const deniedKeys = collectDeniedKeys(rows, cols, cellState);
+  if (deniedKeys.size) {
+    for (let s = 0; s < placements.length; s++) {
+      placements[s] = placements[s].filter(P => !deniedKeys.has(P.cells.join(",")));
+    }
+  }
+  // 某艘艇已无任何合法摆位 → 录入矛盾，无需抽样
+  if (placements.some(pl => pl.length === 0)) {
+    return { empty: true, snapshot: () => ({ accepted: 0, attempts: 0, cellHits: new Float64Array(rows * cols), estTotal: 0 }),
+             run: () => ({ accepted: 0, attempts: 0, done: true }) };
+  }
+  const occupied = new Uint16Array(rows);
+  const picks = new Array(order.length);
+  const cellHits = new Float64Array(rows * cols);
+  let accepted = 0, attempts = 0;
+  const maxAttempts = 6e6;
+  // 严格无偏：整组独立随机抽摆位，任一冲突即整组拒绝（等价于对全部有序组合均匀拒绝采样）
+  function run(batchMs, stopAtAccepted = Infinity) {
+    const t0 = Date.now();
+    while (accepted < stopAtAccepted && attempts < maxAttempts && Date.now() - t0 < batchMs) {
+      attempts++;
+      occupied.fill(0);
+      let ok = true, covered = 0;
+      for (let s = 0; s < order.length; s++) {
+        const list = placements[s], m = list.length;
+        const cand = list[(Math.random() * m) | 0];
+        const mask = allowAdjacent ? cand.cellMask : cand.footMask;
+        let fits = true;
+        const rFrom = Math.max(0, cand.rMin - 1), rTo = Math.min(rows - 1, cand.rMax + 1);
+        for (let r = rFrom; r <= rTo; r++) {
+          if (occupied[r] & mask[r]) { fits = false; break; }
+        }
+        if (!fits) { ok = false; break; }
+        for (let r = cand.rMin; r <= cand.rMax; r++) occupied[r] |= cand.cellMask[r];
+        covered += cand.covers;
+        picks[s] = cand;
+      }
+      if (!ok || covered !== mustCount) continue; // 还必须恰好盖住全部已翻出的潜艇格
+      accepted++;
+      for (let s = 0; s < order.length; s++) {
+        const cells = picks[s].cells;
+        for (let k = 0; k < cells.length; k++) cellHits[cells[k]]++;
+      }
+    }
+    return { accepted, attempts, done: attempts >= maxAttempts };
+  }
+  function snapshot() {
+    // 总数估计：命中率 × 摆位空间，再按等长组阶乘折算成去重口径
+    let space = 1;
+    for (const pl of placements) space *= pl.length;
+    const tally = {};
+    order.forEach(o => (tally[o.len] = (tally[o.len] || 0) + 1));
+    let div = 1;
+    Object.values(tally).forEach(k => { for (let f = 2; f <= k; f++) div *= f; });
+    const estTotal = attempts > 0 ? (accepted / attempts) * space / div : 0;
+    return { accepted, attempts, cellHits, estTotal };
+  }
+  return { empty: false, run, snapshot };
+}
+
+/** 兼容封装：一次性跑完的蒙特卡洛估算 */
+function monteCarloFleet(fleetLens, rows, cols, cellState, opts, minSamples, timeBudgetMs) {
+  const sampler = createMCSampler(fleetLens, rows, cols, cellState, opts);
+  sampler.run(timeBudgetMs, minSamples);
+  return sampler.snapshot();
+}
+
+/**
+ * 辅助推算入口：先限时精确枚举；超预算则蒙特卡洛估算（标注 estimated）；
+ * 抽样命中过少时放宽预算复核一次，仍超时则报 timeout。
+ */
+function computeAssist(fleetLens, rows, cols, cellState, opts = {}) {
+  const n = rows * cols;
+  let res = enumerateFleet(fleetLens, rows, cols, cellState, { ...opts, maxVisits: 1e7 });
+  if (!res.aborted) {
+    return { total: res.total, prob: probFrom(res, n), estimated: false };
+  }
+  const mc = monteCarloFleet(fleetLens, rows, cols, cellState, opts, 12000, 1500);
+  if (mc.accepted >= 30) {
+    const prob = new Float64Array(n);
+    for (let i = 0; i < n; i++) prob[i] = mc.cellHits[i] / mc.accepted;
+    return { total: mc.estTotal, prob, estimated: true, samples: mc.accepted };
+  }
+  res = enumerateFleet(fleetLens, rows, cols, cellState, { ...opts, maxVisits: 8e7 });
+  if (!res.aborted) {
+    return { total: res.total, prob: probFrom(res, n), estimated: false };
+  }
+  return { timeout: true };
+}
+
+/**
+ * 找出所有未确认的 ● 潜艇格连通组（8 邻域；不相邻规则下同组必属同一艘艇）
+ */
+function findSubGroups(rows, cols, cellState) {
+  const n = rows * cols;
+  const seen = new Uint8Array(n);
+  const groups = [];
+  for (let i = 0; i < n; i++) {
+    const cs = cellState[i];
+    if (cs.state !== "sub" || cs.confirmed || seen[i]) continue;
+    const cells = [];
+    const stack = [i];
+    seen[i] = 1;
+    while (stack.length) {
+      const u = stack.pop();
+      cells.push(u);
+      const r = (u / cols) | 0, c = u % cols;
+      for (const [dr, dc] of NEIGHBORS) {
+        const rr = r + dr, cc = c + dc;
+        if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
+        const v = rr * cols + cc;
+        if (!seen[v] && cellState[v].state === "sub" && !cellState[v].confirmed) {
+          seen[v] = 1;
+          stack.push(v);
+        }
+      }
+    }
+    cells.sort((a, b) => a - b);
+    groups.push({ cells, len: cells.length });
+  }
+  return groups;
+}
+
+/**
+ * 收集「已判定不是完整潜艇」的连通组（用户在弹窗中选「否」的组，格子带 denied 标记）。
+ * 仅当当前连通组的全部格子都带标记时生效——组延伸变大后旧标记自动失效，
+ * 退回原形态时约束自动恢复；返回其格子序列 key 集合（用于禁止同长度整艇恰好落上）。
+ */
+function collectDeniedKeys(rows, cols, cellState) {
+  const keys = new Set();
+  for (const g of findSubGroups(rows, cols, cellState)) {
+    if (g.cells.every(i => cellState[i].denied)) keys.add(g.cells.join(","));
+  }
+  return keys;
+}
+
+/**
+ * 连通组分析：判断每组是否可能是一艘“完整潜艇”（整艇恰好 = 该组）：
+ * - forced     所有可行布局中都恰好被一艘整艇覆盖 → 必为完整，可自动确认
+ * - ambiguous  部分布局中是完整艇、部分布局中是更大艇的一部分 → 需要用户确认
+ * - impossible 没有任何可行布局能把它当作一艘完整艇（必然属于更大的艇，或信息矛盾）
+ * - unknown    枚举超时 → 交由用户判断
+ */
+function analyzeGroups(fleetLens, rows, cols, cellState, allowAdjacent) {
+  const groups = findSubGroups(rows, cols, cellState);
+
+  const res = enumerateFleet(fleetLens, rows, cols, cellState, { allowAdjacent, maxVisits: 2e7 });
+  const analysis = groups.map(g => {
+    if (res.aborted) return { ...g, status: "unknown" };
+    if (res.total === 0) return { ...g, status: "impossible" };
+    let complete = 0;
+    for (let s = 0; s < res.countPerShip.length; s++) {
+      const cp = res.countPerShip[s], cellsList = res.shipCells[s];
+      for (let p = 0; p < cellsList.length; p++) {
+        const cnt = cp[p];
+        if (!cnt) continue;
+        const pc = cellsList[p];
+        if (pc.length === g.len && pc.every((v, j) => v === g.cells[j])) complete += cnt;
+      }
+    }
+    const status = complete === 0 ? "impossible"
+      : complete === res.total ? "forced"
+      : "ambiguous";
+    return { ...g, status, complete, total: res.total };
+  });
+  return { analysis, aborted: res.aborted };
+}
+
+/* ==================== LOGIC-END ==================== */
+
+/* ==================== UI ==================== */
+
+let levelIdx, level, fleetLens, rows, cols, N, totalSubCells;
+let cellState; // [{state: "unknown"|"water"|"sub"}]
+const savedStates = {}; // levelId -> cellState，切换关卡时各自保留录入进度
+const askedByLevel = {}; // levelId -> 已询问过的连通组（避免重复弹窗）
+const statsByLevel = {}; // levelId -> { subClicks, waterClicks, done } 真实游戏点击统计
+let askedGroups = new Set();
+
+const $ = id => document.getElementById(id);
+const boardEl = $("board");
+
+function loadLevel(i, keepSaved = true) {
+  computeSeq++; // 切关使所有在途推算作废
+  levelIdx = i;
+  level = LEVELS[i];
+  fleetLens = level.fleet;
+  rows = level.rows; cols = level.cols; N = rows * cols;
+  totalSubCells = fleetLens.reduce((a, b) => a + b, 0);
+
+  if (keepSaved && savedStates[level.id]) {
+    cellState = savedStates[level.id];
+  } else {
+    cellState = Array.from({ length: N }, () => ({ state: "unknown" }));
+    savedStates[level.id] = cellState;
+    askedByLevel[level.id] = new Set(); // 清空棋盘时重置弹窗询问记录
+    statsByLevel[level.id] = { subClicks: 0, waterClicks: 0, done: false }; // 清空棋盘时重置点击统计
+  }
+  askedGroups = askedByLevel[level.id] || (askedByLevel[level.id] = new Set());
+
+  $("totalCells").textContent = N;
+  $("subTotal").textContent = totalSubCells;
+  $("levelName").textContent = level.name;
+  const tally = {};
+  fleetLens.forEach(l => (tally[l] = (tally[l] || 0) + 1));
+  $("levelMeta").innerHTML =
+    `${rows}×${cols} 海域 · 潜艇规格 <b>${Object.keys(tally).sort((a, b) => b - a)
+      .map(l => `${l}格×${tally[l]}`).join("、")}</b><br>潜艇共 ${totalSubCells} 格`;
+  document.querySelectorAll(".level-tab").forEach(b =>
+    b.classList.toggle("active", +b.dataset.idx === i));
+  buildBoard();
+  render();
+  maybeAutoConfirm(); // 载入/切关时检查是否有待确认的完整潜艇组
+}
+
+function buildLevelTabs() {
+  const wrap = $("levelTabs");
+  wrap.innerHTML = "";
+  LEVELS.forEach((lv, i) => {
+    if (!lv) return; // 未配置的关卡不显示
+    const b = document.createElement("button");
+    b.className = "level-tab";
+    b.dataset.idx = i;
+    const nm = document.createElement("span");
+    nm.className = "tab-name";
+    nm.textContent = lv.name;
+    const fd = document.createElement("span");
+    fd.className = "tab-found";
+    b.append(nm, fd);
+    b.addEventListener("click", () => {
+      if (i !== levelIdx) {
+        loadLevel(i);
+        showToast(`已切换到 ${lv.name}（各关录入进度独立保存）`);
+      }
+    });
+    wrap.appendChild(b);
+  });
+}
+
+/** 刷新每个关卡标签上的确认进度（x/y 艘；全部确认变绿） */
+function updateLevelTabs() {
+  document.querySelectorAll(".level-tab").forEach(b => {
+    const i = +b.dataset.idx, lv = LEVELS[i];
+    const st = savedStates[lv.id];
+    const found = st ? new Set(st.filter(c => c.confirmed).map(c => c.confGroup)).size : 0;
+    const fd = b.querySelector(".tab-found");
+    fd.textContent = `${found}/${lv.fleet.length}`;
+    b.classList.toggle("done", found === lv.fleet.length);
+    b.classList.toggle("active", i === levelIdx);
+  });
+}
+
+function buildBoard() {
+  boardEl.innerHTML = "";
+  boardEl.style.gridTemplateColumns = `22px repeat(${cols}, var(--cell))`;
+  const frag = document.createDocumentFragment();
+  frag.appendChild(mkLab(""));
+  for (let c = 0; c < cols; c++) frag.appendChild(mkLab(String(c + 1)));
+  for (let r = 0; r < rows; r++) {
+    frag.appendChild(mkLab(String(r + 1)));
+    for (let c = 0; c < cols; c++) {
+      const d = document.createElement("div");
+      d.className = "cell";
+      d.dataset.i = r * cols + c;
+      const g = document.createElement("span"); g.className = "glyph";
+      const p = document.createElement("span"); p.className = "prob";
+      d.appendChild(g); d.appendChild(p);
+      frag.appendChild(d);
+    }
+  }
+  boardEl.appendChild(frag);
+}
+function mkLab(t) {
+  const d = document.createElement("div");
+  d.className = "lab"; d.textContent = t;
+  return d;
+}
+
+// —— 异步推算管线 ——
+// 点击/切关先即时绘制棋盘状态；概率推算放入后台分片执行，不阻塞交互；
+// 推算期间用令牌（computeSeq）作废被新输入取代的旧推算。
+let computeSeq = 0;
+const computeCache = {}; // levelId -> { key, result } 推算结果缓存（棋盘签名一致即复用，零延迟）
+
+// 棋盘签名：所有格子状态 + 确认组 + 否定标记 + 相邻规则开关
+function boardKey() {
+  let s = $("adjacentToggle").checked ? "A|" : "N|";
+  for (let i = 0; i < N; i++) {
+    const cs = cellState[i];
+    s += cs.state === "unknown" ? "."
+      : cs.state === "water" ? (cs.autoWater ? "a" : "w")
+      : cs.confirmed ? "C" + cs.confGroup
+      : cs.denied ? "d" : "s";
+  }
+  return s;
+}
+
+function render() {
+  // —— 棋盘状态：即时绘制（概率稍后由 paintProbs 填充） ——
+  boardEl.querySelectorAll(".cell").forEach(el => {
+    const i = +el.dataset.i;
+    const cs = cellState[i];
+    const st = cs.state;
+    const glyph = el.querySelector(".glyph");
+    const probEl = el.querySelector(".prob");
+    el.className = "cell";
+    glyph.textContent = "";
+    probEl.textContent = "";
+    probEl.style.color = "";
+
+    if (st === "water") {
+      el.classList.add("fact-water");
+      if (cs.autoWater) { el.classList.add("auto"); glyph.textContent = "💧"; }
+      else glyph.textContent = "≈";
+    } else if (st === "sub") {
+      el.classList.add("fact-sub");
+      if (cs.confirmed) {
+        el.classList.add("ship-" + (cs.confGroup % 6));
+        glyph.textContent = "★";
+      } else {
+        glyph.textContent = "●";
+        probEl.textContent = "…"; // 等待异步推算填充
+      }
+    }
+  });
+
+  // —— 侧栏 & 顶栏 ——
+  const flipped = cellState.filter(c => c.state !== "unknown").length;
+  const subs = cellState.filter(c => c.state === "sub").length;
+  const confGroups = new Set(cellState.filter(c => c.confirmed).map(c => c.confGroup));
+  $("flippedCount").textContent = flipped;
+  $("subCount").textContent = subs;
+  $("pSub").textContent = `${subs}/${totalSubCells}`;
+  $("pConfirmed").textContent = `${confGroups.size}/${fleetLens.length} 艘`;
+  renderFleetPanel();
+  updateLevelTabs();
+  renderStats();
+
+  // —— 全部潜艇找到 → 完成弹窗（每关只弹一次；清空棋盘后重新计数） ——
+  const stats = levelStats();
+  if (subs === totalSubCells && !stats.done) {
+    stats.done = true;
+    showDoneDialog();
+  }
+
+  // —— 概率推算：签名一致直接复用缓存（零延迟），否则后台异步推算 ——
+  const key = boardKey();
+  const cached = computeCache[level.id];
+  if (cached && cached.key === key) {
+    paintProbs(cached.result, false);
+  } else {
+    $("warning").classList.add("hidden");
+    $("statTotal").textContent = "推演中…";
+    $("statBest").textContent = "…";
+    startCompute(++computeSeq, key);
+  }
+}
+
+/** 只重绘概率相关部分（后台推算完成 / 分片渐进更新时调用）；fresh=是否刚算完（决定完成提示） */
+function paintProbs(result, fresh) {
+  const warnEl = $("warning");
+  if (result.timeout) {
+    warnEl.textContent = "⚠️ 当前局面约束太少、组合过于庞大，推算超时——多录入几格后再试。";
+    warnEl.classList.remove("hidden");
+  } else if (result.total === 0) {
+    warnEl.textContent = "⚠️ 当前录入的信息自相矛盾（对照潜艇规格与相邻规则检查一下标记），推算已暂停。";
+    warnEl.classList.remove("hidden");
+  } else {
+    warnEl.classList.add("hidden");
+  }
+  const probValid = !result.timeout && result.total > 0;
+
+  // —— 推荐下一翻 ——
+  let bestI = -1, bestP = -1;
+  if (probValid) {
+    for (let i = 0; i < N; i++) {
+      if (cellState[i].state !== "unknown") continue;
+      if (result.prob[i] > bestP) { bestP = result.prob[i]; bestI = i; }
+    }
+    if (bestP < 1e-9) bestI = -1; // 剩余海域已无潜艇（全部找到），不再推荐、不再高亮
+  }
+
+  boardEl.querySelectorAll(".cell").forEach(el => {
+    const i = +el.dataset.i;
+    const cs = cellState[i];
+    const probEl = el.querySelector(".prob");
+    if (cs.state !== "unknown") { el.classList.remove("best"); return; }
+    if (probValid) {
+      const p = result.prob[i];
+      const pct = p >= 0.095 ? Math.round(p * 100) + "%" : (p * 100).toFixed(1) + "%";
+      probEl.textContent = (result.estimated ? "≈" : "") + pct;
+      // 概率颜色：低=冷蓝 → 高=暖金
+      const hue = Math.round(210 - 165 * p);
+      probEl.style.color = `hsl(${hue} 85% 65%)`;
+    } else {
+      probEl.textContent = "";
+      probEl.style.color = "";
+    }
+    if (i === bestI) el.classList.add("best");
+    else el.classList.remove("best");
+  });
+
+  // —— 推算汇总 ——
+  if (result.computing) { // 分片推算中的渐进展示
+    $("statTotal").textContent = `推演中… 约 ${Math.round(result.total).toLocaleString()} 种（已抽样 ${result.samples.toLocaleString()} 局）`;
+    if (bestI >= 0) {
+      const r = Math.floor(bestI / cols) + 1, c = (bestI % cols) + 1;
+      $("statBest").textContent = `建议下一翻：第${r}行 第${c}列（约${Math.round(bestP * 100)}%）`;
+    }
+    return;
+  }
+  if (result.timeout) {
+    $("statTotal").textContent = "推算超时";
+  } else if (result.total === 0) {
+    $("statTotal").textContent = "0 种（信息矛盾）";
+  } else if (result.estimated) {
+    $("statTotal").textContent = `约 ${Math.round(result.total).toLocaleString()} 种（抽样 ${result.samples.toLocaleString()} 局）`;
+  } else {
+    $("statTotal").textContent = result.total.toLocaleString() + " 种";
+  }
+  if (bestI >= 0) {
+    const r = Math.floor(bestI / cols) + 1, c = (bestI % cols) + 1;
+    $("statBest").textContent = `建议下一翻：第${r}行 第${c}列（${Math.round(bestP * 100)}%）`;
+  } else {
+    $("statBest").textContent = "—";
+  }
+
+  // —— 录入完成提示（仅在新算完时提示一次，复用缓存/渐进更新不重复提示） ——
+  if (!fresh) return;
+  const subs = cellState.filter(c => c.state === "sub").length;
+  const confGroups = new Set(cellState.filter(c => c.confirmed).map(c => c.confGroup));
+  if (probValid && subs === totalSubCells) {
+    showToast(`✔ ${totalSubCells} 格潜艇全部录入完毕，剩余海域已无潜艇`);
+  } else if (confGroups.size === fleetLens.length) {
+    showToast(`✔ 全部 ${fleetLens.length} 艘潜艇已确认`);
+  }
+}
+
+/** 后台异步推算：空间小则完整枚举（瞬间完成），空间庞大则分片蒙特卡洛渐进更新 */
+function startCompute(token, key) {
+  const opts = { allowAdjacent: $("adjacentToggle").checked };
+  const finish = result => {
+    if (token !== computeSeq) return; // 已被新一轮输入取代
+    computeCache[level.id] = { key, result };
+    paintProbs(result, true);
+  };
+  setTimeout(() => {
+    if (token !== computeSeq) return;
+    // 第一步：预算受限的完整枚举（约束足够时瞬间完成；开销被 maxVisits 封顶）
+    const res = enumerateFleet(fleetLens, rows, cols, cellState, { ...opts, maxVisits: 1e7 });
+    if (token !== computeSeq) return;
+    if (!res.aborted) { finish({ total: res.total, prob: probFrom(res, N) }); return; }
+    // 枚举超预算（组合过于庞大）→ 分片蒙特卡洛，边算边更新（≈ 标注）
+    const sampler = createMCSampler(fleetLens, rows, cols, cellState, opts);
+    if (sampler.empty) { finish({ total: 0, prob: new Float64Array(N) }); return; }
+    const t0 = Date.now();
+    (function loop() {
+      if (token !== computeSeq) return;
+      const st = sampler.run(80);
+      const snap = sampler.snapshot();
+      if (snap.accepted >= 10) paintProbs(partialFrom(snap));
+      if (!st.done && Date.now() - t0 < 4000) { setTimeout(loop, 0); return; }
+      if (snap.accepted >= 30) {
+        const prob = new Float64Array(N);
+        for (let i = 0; i < N; i++) prob[i] = snap.cellHits[i] / snap.accepted;
+        finish({ total: snap.estTotal, prob, estimated: true, samples: snap.accepted });
+        return;
+      }
+      // 抽样命中过少（约束极紧）→ 放宽预算复核一次（罕见，可能短暂阻塞）
+      const res2 = enumerateFleet(fleetLens, rows, cols, cellState, { ...opts, maxVisits: 8e7 });
+      if (token !== computeSeq) return;
+      if (!res2.aborted) finish({ total: res2.total, prob: probFrom(res2, N) });
+      else finish({ timeout: true });
+    })();
+  }, 0);
+}
+
+/** 由采样器快照构造「推演中」的临时展示结果 */
+function partialFrom(snap) {
+  const prob = new Float64Array(N);
+  for (let i = 0; i < N; i++) prob[i] = snap.cellHits[i] / snap.accepted;
+  return { total: snap.estTotal, prob, estimated: true, samples: snap.accepted, computing: true };
+}
+
+/**
+ * 舰队进度面板：按长度合并为卡片（双列），卡片内每个小块代表一艘艇——
+ * 已确认的整艇小块金色发光，直观展示逐艘进度；卡片标题含 x/y 进度，全部找到整卡变绿。
+ */
+function renderFleetPanel() {
+  const wrap = $("fleetProgress");
+  wrap.innerHTML = "";
+  // 统计已确认整艇的长度分布——按「组」计数（每艘一票），不能按格子数（会重复计入）
+  const confGroupLens = new Map();
+  for (const cs of cellState) {
+    if (cs.confirmed && cs.confGroup !== undefined) confGroupLens.set(cs.confGroup, cs.confLen);
+  }
+  const foundByLen = {};
+  for (const len of confGroupLens.values()) {
+    foundByLen[len] = (foundByLen[len] || 0) + 1;
+  }
+  const tally = {};
+  fleetLens.forEach(l => (tally[l] = (tally[l] || 0) + 1));
+  for (const len of [...new Set(fleetLens)].sort((a, b) => b - a)) {
+    const total = tally[len];
+    const found = Math.min(foundByLen[len] || 0, total);
+    const card = document.createElement("div");
+    card.className = "fleet-card" + (found === total ? " all" : "");
+    const head = document.createElement("div");
+    head.className = "fleet-card-head";
+    head.innerHTML = `<span>${len} 格 ×${total}</span><span class="fleet-card-num">${found}/${total}</span>`;
+    const ships = document.createElement("div");
+    ships.className = "fleet-card-ships";
+    for (let k = 0; k < total; k++) {
+      const g = document.createElement("span");
+      g.className = "fleet-ship" + (k < found ? " found" : "");
+      g.innerHTML = "<i></i>".repeat(len);
+      ships.appendChild(g);
+    }
+    card.append(head, ships);
+    wrap.appendChild(card);
+  }
+}
+
+// —— 点击统计：衡量辅助工具价值 ——
+// 口径：某格第一次录入（左键记 💧 或右键记 ●）= 真实游戏里对它的一次点击；
+// 修正记录不重复计数，只把次数在潜艇/水域之间转移；确认自动排除的 💧 不计数。
+
+function levelStats() {
+  return statsByLevel[level.id] || (statsByLevel[level.id] = { subClicks: 0, waterClicks: 0, done: false });
+}
+
+/** 记录一次真实游戏点击；若该格已有记录则视为修正（转移计数） */
+function countReveal(cs, type) {
+  const s = levelStats();
+  if (cs.countedType) {
+    if (cs.countedType === type) return; // 同类型重复录入不计数
+    s[cs.countedType === "sub" ? "subClicks" : "waterClicks"]--;
+  }
+  cs.countedType = type;
+  if (type === "sub") s.subClicks++; else s.waterClicks++;
+}
+
+/**
+ * 无辅助工具的盲搜期望（负超几何分布）：N 格海域有 S 格潜艇，
+ * 随机乱点直到全部找到，期望点击数 = S(N+1)/(S+1)，其中额外点错水格期望 = S(N-S)/(S+1)。
+ */
+function blindExpectation() {
+  return totalSubCells * (N + 1) / (totalSubCells + 1);
+}
+
+function renderStats() {
+  const s = levelStats();
+  const total = s.subClicks + s.waterClicks;
+  const blind = blindExpectation();
+  const saved = blind - total;
+  const pct = blind > 0 ? Math.round(saved / blind * 100) : 0;
+  $("statClicks").textContent = total;
+  $("statWater").textContent = s.waterClicks;
+  $("statWater").classList.toggle("warn-num", s.waterClicks > 0);
+  $("statSaved").textContent = total > 0 ? `${pct}%` : "—";
+  $("statSaved").classList.toggle("ok-num", total > 0 && saved >= 0);
+  $("statSaved").classList.toggle("warn-num", total > 0 && saved < 0);
+  $("blindNote").textContent = total > 0 ? `无工具盲搜期望 ≈ ${blind.toFixed(1)} 次` : "";
+  // 基准：模拟对局显示跟随推荐的点错平均约为 S 的 0.7~0.9 倍（≤S 即正常发挥）
+  const perf = $("perfNote");
+  if (total > 0) {
+    const ratio = s.waterClicks / totalSubCells;
+    const pctTxt = `${s.waterClicks}/${totalSubCells} ≈ ${Math.round(ratio * 100)}%`;
+    if (ratio <= 0.7) {
+      perf.textContent = `点错/S = ${pctTxt} · 优秀，低于工具平均水平`;
+      perf.classList.add("good"); perf.classList.remove("bad");
+    } else if (ratio <= 1) {
+      perf.textContent = `点错/S = ${pctTxt} · 正常发挥（跟住了推荐）`;
+      perf.classList.remove("good", "bad");
+    } else {
+      perf.textContent = `点错/S = ${pctTxt} · 高于工具平均（可能没跟推荐，或棋运不佳）`;
+      perf.classList.add("bad"); perf.classList.remove("good");
+    }
+  } else {
+    perf.textContent = "";
+    perf.classList.remove("good", "bad");
+  }
+}
+
+function showDoneDialog() {
+  const s = levelStats();
+  const total = s.subClicks + s.waterClicks;
+  const blind = blindExpectation();
+  const blindWater = blind - totalSubCells;
+  const saved = blind - total;
+  const pct = blind > 0 ? Math.round(saved / blind * 100) : 0;
+  $("doneBody").innerHTML = `
+    <div class="confirm-item">
+      <div class="ci-desc">本次用时 ${level.name} · 实际点击 ${total} 次</div>
+      <div class="ci-status">必要点击（翻出潜艇）：${s.subClicks}（理论最低 ${totalSubCells}）<br>额外点击（点错水域）：${s.waterClicks} 次<br>点错 / 潜艇格数 = ${s.waterClicks}/${totalSubCells} ≈ ${Math.round(s.waterClicks / totalSubCells * 100)}%（基准：跟随推荐平均 0.7~0.9）</div>
+    </div>
+    <div class="confirm-item">
+      <div class="ci-desc">如果没有这个辅助工具</div>
+      <div class="ci-status">按随机盲搜（不带任何概率信息）的期望，需要约 <b>${Math.round(blind)}</b> 次点击才能找完全部潜艇（其中约 ${Math.round(blindWater)} 次点在水域上）。</div>
+    </div>
+    <div class="confirm-item">
+      <div class="ci-desc">辅助工具为你节省约 ${saved >= 0 ? saved.toFixed(0) : "+" + (-saved).toFixed(0)} 次（${pct}%）</div>
+      <div class="ci-status ${saved >= 0 ? "ok" : "warn"}">${saved >= 0
+        ? `盲搜期望 ${Math.round(blind)} 次 → 实际只用了 ${total} 次，省了 ${(100 - total / blind * 100).toFixed(0)}% 的点击量`
+        : "本轮比盲搜期望还多点了些——可能是在试探或修正记录 😄"}</div>
+    </div>
+    <div class="confirm-hint">基线口径：${N} 格海域、${totalSubCells} 格潜艇，随机盲搜到全部找到的期望点击 = S(N+1)/(S+1) ≈ ${blind.toFixed(1)} 次。</div>
+  `;
+  $("doneOverlay").classList.remove("hidden");
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+// —— 完整潜艇确认 / 撤销 ——
+// 某格是否与已确认的完整潜艇相邻（含斜角）——这类格子必然是水，禁止标记为潜艇
+function adjacentToConfirmedShip(i) {
+  const r = (i / cols) | 0, c = i % cols;
+  for (const [dr, dc] of NEIGHBORS) {
+    const rr = r + dr, cc = c + dc;
+    if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
+    const cs = cellState[rr * cols + cc];
+    if (cs.state === "sub" && cs.confirmed) return true;
+  }
+  return false;
+}
+
+function confirmGroup(cells) {
+  // 校验：待确认组不能与已有确认艇相邻（含斜角），否则两艇违反间隔规则
+  for (const i of cells) {
+    if (adjacentToConfirmedShip(i)) {
+      showToast("❌ 确认失败：该组与另一艘已确认潜艇相邻（含斜角），两艇之间至少间隔 1 格，请检查录入");
+      return false;
+    }
+  }
+  // 分配组号
+  let next = 0;
+  for (const cs of cellState) {
+    if (cs.confGroup !== undefined) next = Math.max(next, cs.confGroup + 1);
+  }
+  const g = next, len = cells.length;
+  for (const i of cells) {
+    const cs = cellState[i];
+    cs.confirmed = true;
+    cs.confLen = len;
+    cs.confGroup = g;
+    cs.denied = false; // 已确认为完整艇，清除可能存在的「非完整艇」标记
+  }
+  // 周边 1 格（含斜角）自动录为海水事实（潜艇互不相邻，必然是水）
+  for (const i of cells) {
+    const r = (i / cols) | 0, c = i % cols;
+    for (const [dr, dc] of NEIGHBORS) {
+      const rr = r + dr, cc = c + dc;
+      if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
+      const cs = cellState[rr * cols + cc];
+      if (cs.state === "unknown") {
+        cs.state = "water";
+        cs.autoWater = true;
+        cs.autoFrom = g;
+      }
+    }
+  }
+  return true;
+}
+
+// 撤销确认：整组取消，恢复由该组自动排除的周边海水
+function unconfirmGroup(cellIdx) {
+  const g = cellState[cellIdx].confGroup;
+  if (g === undefined) return;
+  for (const cs of cellState) {
+    if (cs.confGroup === g) {
+      cs.confirmed = false;
+      cs.confLen = undefined;
+      cs.confGroup = undefined;
+    }
+    if (cs.autoFrom === g) {
+      cs.autoWater = false;
+      cs.autoFrom = undefined;
+      if (cs.state === "water") cs.state = "unknown";
+    }
+  }
+}
+
+function describeGroup(cells) {
+  const rc = cells.map(i => [(i / cols) | 0, i % cols]);
+  const r0 = rc[0][0], c0 = rc[0][1], k = cells.length;
+  if (rc.every(([r]) => r === r0)) return `第${r0 + 1}行 第${c0 + 1}~${c0 + k}列（横向 ${k} 格）`;
+  if (rc.every(([, c]) => c === c0)) return `第${c0 + 1}列 第${r0 + 1}~${r0 + k}行（纵向 ${k} 格）`;
+  return `非直线排列的 ${k} 格`;
+}
+
+// 循环：推演能确定“必为完整”的组直接自动确认；剩下需要用户决策的（歧义/超时）才弹窗。
+// 纯自动确认不打断操作、只给轻提示；noReopen=true（弹窗内回答完毕）时不再弹窗，未决组用轻提示提醒
+function runConfirmFlow(autoCount, noReopen = false) {
+  const finish = (a, count) => {
+    const pending = a.analysis.filter(g => g.status === "ambiguous" || g.status === "unknown");
+    render(); // 确认动作改变了棋盘（★ 着色 / 💧 排除），立即刷新
+    if (!noReopen && pending.length) {
+      buildConfirmDialog(a, count);
+      $("confirmOverlay").classList.remove("hidden");
+      return;
+    }
+    const msgs = [];
+    if (count > 0) msgs.push(`✔ 推演自动确认 ${count} 艘完整潜艇，周边 1 格已排除（💧）`);
+    if (pending.length) msgs.push(`还有 ${pending.length} 组潜艇格待确认（继续录入后会再次询问）`);
+    if (msgs.length) showToast(msgs.join("；"));
+  };
+  for (let loop = 0; loop < fleetLens.length; loop++) {
+    const a = analyzeGroups(fleetLens, rows, cols, cellState, false);
+    const forced = a.analysis.filter(g => g.status === "forced");
+    if (!forced.length) { finish(a, autoCount); return; }
+    let okCount = 0;
+    for (const g of forced) {
+      if (confirmGroup(g.cells)) okCount++;
+    }
+    if (!okCount) { // 全部确认失败（与已确认艇相邻等），异常情况需用户知晓 → 弹窗
+      render();
+      buildConfirmDialog(a, autoCount);
+      $("confirmOverlay").classList.remove("hidden");
+      return;
+    }
+    autoCount += okCount;
+  }
+  finish(analyzeGroups(fleetLens, rows, cols, cellState, false), autoCount);
+}
+
+function buildConfirmDialog(a, autoCount) {
+  const list = $("confirmList");
+  list.innerHTML = "";
+  if (autoCount > 0) {
+    const done = document.createElement("div");
+    done.className = "confirm-item";
+    done.innerHTML = `<div class="ci-desc">✔ 已自动确认 ${autoCount} 艘</div>
+      <div class="ci-status ok">推演确定它们必为完整潜艇（任意可行布局中都不会再延伸），周边 1 格已自动排除。</div>`;
+    list.appendChild(done);
+  }
+  if (!a.analysis.length) {
+    const empty = document.createElement("div");
+    empty.className = "confirm-empty";
+    empty.textContent = "当前没有待确认的潜艇格连通组——先对照真实游戏录入一些 ● 潜艇格吧。";
+    list.appendChild(empty);
+  }
+  for (const g of a.analysis) {
+    const item = document.createElement("div");
+    item.className = "confirm-item";
+    const desc = document.createElement("div");
+    desc.className = "ci-desc";
+    desc.textContent = describeGroup(g.cells);
+    const st = document.createElement("div");
+    st.className = "ci-status";
+    if (g.status === "impossible") {
+      const deniedNow = g.cells.every(i => cellState[i].denied);
+      st.classList.add(deniedNow ? "warn" : "bad");
+      st.textContent = deniedNow
+        ? "已按你的选择记录：它不是完整潜艇——推演已排除它作为整艇的可能（必属更大艇的一部分），概率已按此更新。"
+        : "✘ 推演表明它不可能是完整潜艇——必然属于更大的潜艇的一部分，或录入信息有矛盾。";
+    } else if (g.status === "forced") {
+      st.classList.add("bad");
+      st.textContent = "✘ 推演确定它必为完整潜艇，但确认失败——它与已确认潜艇相邻（含斜角），请检查录入信息。";
+    } else if (g.status === "ambiguous") {
+      st.classList.add("warn");
+      st.textContent = `⚠️ 推演无法确定：它可能是完整的 ${g.len} 格潜艇，也可能是更大潜艇的一部分（完整概率 ${Math.round(g.complete / g.total * 100)}%）。由你确认：`;
+    } else {
+      st.classList.add("warn");
+      st.textContent = "局面组合过于庞大、推演超时——请你根据真实游戏自行判断。";
+    }
+    item.append(desc, st);
+    if (g.status === "ambiguous" || g.status === "unknown") {
+      const btn = document.createElement("button");
+      btn.className = "ci-btn";
+      btn.textContent = "是";
+      btn.addEventListener("click", () => {
+        if (!confirmGroup(g.cells)) { render(); return; } // 校验失败已在 confirmGroup 内提醒
+        askedGroups.add(g.cells.join(",")); // 实际回答后才记录“已询问”（点空白关闭会再次询问）
+        $("confirmOverlay").classList.add("hidden"); // 回答后直接关闭，减少额外交互
+        runConfirmFlow(0, true); // 自动级联确认新 forced 并轻提示；不再弹窗
+      });
+      const btnNo = document.createElement("button");
+      btnNo.className = "ci-btn ghost";
+      btnNo.textContent = "否";
+      btnNo.addEventListener("click", () => {
+        for (const i of g.cells) cellState[i].denied = true;
+        askedGroups.add(g.cells.join(","));
+        $("confirmOverlay").classList.add("hidden"); // 回答后直接关闭
+        showToast(`已记录：${describeGroup(g.cells)} 不是完整潜艇（必属更大艇的一部分），推演已更新`);
+        runConfirmFlow(0, true);
+      });
+      item.append(btn, btnNo);
+    }
+    list.appendChild(item);
+  }
+}
+
+/**
+ * 主动询问：每当出现“新的 ● 连通组，且其长度对应尚未找到的潜艇”时，
+ * 自动弹出确认窗口（已回答过的组不再重复询问；组变化后会重新询问；
+ * 点空白关闭而未回答的组，下次录入时会再次弹出）。
+ */
+function maybeAutoConfirm() {
+  if ($("adjacentToggle").checked) return;
+  const facts = prepareFacts(fleetLens, rows, cols, cellState);
+  if (facts.inconsistent) return;
+  const available = new Set(facts.pool);
+  for (const g of findSubGroups(rows, cols, cellState)) {
+    if (!available.has(g.len)) continue; // 该长度潜艇已全部确认，无需询问
+    const key = g.cells.join(",");
+    if (askedGroups.has(key)) continue;
+    runConfirmFlow(0);
+    return;
+  }
+}
+
+const confirmOv = $("confirmOverlay");
+confirmOv.addEventListener("click", e => {
+  if (e.target === confirmOv) confirmOv.classList.add("hidden"); // 点空白处关闭
+});
+const doneOv = $("doneOverlay");
+doneOv.addEventListener("click", e => {
+  if (e.target === doneOv) doneOv.classList.add("hidden");
+});
+$("doneCloseBtn").addEventListener("click", () => $("doneOverlay").classList.add("hidden"));
+
+// —— 帮助弹窗 ——
+$("helpBtn").addEventListener("click", () => $("helpOverlay").classList.remove("hidden"));
+$("helpCloseBtn").addEventListener("click", () => $("helpOverlay").classList.add("hidden"));
+const helpOv = $("helpOverlay");
+helpOv.addEventListener("click", e => {
+  if (e.target === helpOv) helpOv.classList.add("hidden"); // 点空白处关闭
+});
+
+// —— 交互：对照真实游戏录入 ——
+boardEl.addEventListener("click", e => {
+  const cell = e.target.closest(".cell");
+  if (!cell) return;
+  const i = +cell.dataset.i;
+  const cs = cellState[i];
+  const st = cs.state;
+  if (st === "sub" && cs.confirmed) unconfirmGroup(i); // 修改已确认组 → 先整组撤销
+  if (st === "sub") cs.denied = false; // 离开潜艇状态时清除「非完整艇」标记
+  if (st === "unknown") countReveal(cs, "water"); // 记录一次真实游戏点击（翻出水域）
+  // 左键循环：未翻开 → 海水 → 未翻开；潜艇 → 海水（纠正）
+  cs.state = st === "unknown" ? "water" : st === "water" ? "unknown" : "water";
+  render();
+  maybeAutoConfirm(); // 出现新的可确认潜艇组时主动弹窗询问
+});
+
+boardEl.addEventListener("contextmenu", e => {
+  e.preventDefault();
+  const cell = e.target.closest(".cell");
+  if (!cell) return;
+  const i = +cell.dataset.i;
+  const cs = cellState[i];
+  const st = cs.state;
+  if (st === "sub") {
+    // 已标记潜艇：右键撤销（已确认组整组撤销）
+    if (cs.confirmed) unconfirmGroup(i);
+    cs.denied = false; // 撤销标记时同步清除「非完整艇」标记
+    cs.state = "unknown";
+    render();
+    return;
+  }
+  // 规则校验：与已确认完整潜艇相邻（含斜角）的格子禁止标记为潜艇
+  if (adjacentToConfirmedShip(i)) {
+    showToast("❌ 不能标记为潜艇：该格与已确认的完整潜艇相邻（含斜角），两艇之间至少间隔 1 格");
+    return;
+  }
+  cs.state = "sub";
+  countReveal(cs, "sub"); // 记录一次真实游戏点击（翻出潜艇）
+  render();
+  maybeAutoConfirm(); // 出现新的可确认潜艇组时主动弹窗询问
+});
+
+// 相邻规则切换后重新推算
+$("adjacentToggle").addEventListener("change", render);
+
+// —— 菱形视图开关（仅显示效果；偏好记忆） ——
+function applyDiamondView(on) {
+  boardEl.classList.toggle("diamond", on);
+  try { localStorage.setItem("sonarDiamond", on ? "1" : "0"); } catch (e) { /* 无 localStorage 时忽略 */ }
+}
+$("diamondToggle").addEventListener("change", e => applyDiamondView(e.target.checked));
+try {
+  if (localStorage.getItem("sonarDiamond") === "1") {
+    $("diamondToggle").checked = true;
+    boardEl.classList.add("diamond");
+  }
+} catch (e) { /* 无 localStorage 时忽略 */ }
+$("clearBtn").addEventListener("click", () => {
+  // 清空当前关卡的录入
+  delete savedStates[level.id];
+  loadLevel(levelIdx, false);
+});
+
+buildLevelTabs();
+loadLevel(CURRENT_LEVEL_INDEX);
+</script>
+</body>
+</html>
