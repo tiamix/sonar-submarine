@@ -495,7 +495,7 @@
       <div>快速连点时推演自动暂停（概率数字半透明示意），停顿约半秒才重新推演，避免闪烁</div>
       <div>点击统计：每格第一次录入记一次真实游戏点击（修正记录不重复计数）；全部潜艇找到后弹窗对比「无辅助工具的盲搜期望」与实际点击数</div>
       <div>基准线：模拟对局显示跟随推荐时「点错 ÷ 潜艇格数」平均约 0.7~0.9——≤100% 即正常发挥，≤70% 属优秀，超过则可能没跟推荐走</div>
-      <div class="future-note" style="margin-top:10px">关卡集中配置在 LEVELS 表中：第 1~8 关已全部配置、可随时切换，各关录入进度独立保存。</div>
+      <div class="future-note" style="margin-top:10px">关卡集中配置在 LEVELS 表中：第 1~10 关已全部配置、可随时切换，各关录入进度独立保存。</div>
     </div>
     <button class="primary" id="helpCloseBtn">知道了</button>
   </div>
@@ -517,6 +517,8 @@ const LEVELS = [
   { id: 6, name: "第 6 关", rows: 8, cols: 8, fleet: [5, 3, 3, 2, 2] },
   { id: 7, name: "第 7 关", rows: 9, cols: 9, fleet: [5, 4, 3, 3, 2, 2] },
   { id: 8, name: "第 8 关", rows: 10, cols: 10, fleet: [5, 4, 4, 3, 3, 2, 2] },
+  { id: 9, name: "第 9 关", rows: 10, cols: 10, fleet: [5, 4, 4, 3, 3, 2] },
+  { id: 10, name: "第 10 关", rows: 10, cols: 10, fleet: [5, 4, 4, 3, 2, 2] },
 ];
 const CURRENT_LEVEL_INDEX = 7;
 
